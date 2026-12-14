@@ -1,0 +1,651 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>ระบบจำแนกภาพอัจฉริยะ (AI Image Recognition)</title>
+    
+    <!-- โหลด Tailwind CSS สำหรับตกแต่งหน้าเว็บให้สวยงามและรองรับมือถือ -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    
+    <!-- โหลดฟอนต์ภาษาไทย 'Prompt' จาก Google Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Prompt:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    
+    <!-- โหลด Font Awesome สำหรับไอคอน -->
+    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
+
+    <!-- โหลด TensorFlow.js และ Teachable Machine Image Library -->
+    <script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@latest/dist/tf.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@latest/dist/teachablemachine-image.min.js"></script>
+
+    <style>
+        body {
+            font-family: 'Prompt', sans-serif;
+            background: linear-gradient(135deg, #f0f4f8 0%, #e2e8f0 100%);
+            min-height: 100vh;
+        }
+
+        /* กลับด้านวิดีโอเฉพาะตอนใช้กล้องหน้า (Mirror Effect) */
+        .mirror-video {
+            transform: scaleX(-1);
+        }
+
+        /* แอนิเมชันแถบ Progress Bar */
+        .progress-bar-fill {
+            transition: width 0.3s cubic-bezier(0.4, 0, 0.2, 1), background-color 0.3s ease;
+        }
+
+        /* แอนิเมชันสแกนเนอร์ตอนเปิดกล้อง */
+        @keyframes scanline {
+            0% { top: 0%; opacity: 0; }
+            15% { opacity: 0.8; }
+            85% { opacity: 0.8; }
+            100% { top: 100%; opacity: 0; }
+        }
+        .scanner-line {
+            position: absolute;
+            left: 0;
+            width: 100%;
+            height: 3px;
+            background: linear-gradient(90deg, transparent, #3b82f6, #60a5fa, transparent);
+            box-shadow: 0 0 12px #3b82f6;
+            animation: scanline 2.5s infinite linear;
+            pointer-events: none;
+        }
+    </style>
+</head>
+<body class="text-slate-800 antialiased selection:bg-blue-500 selection:text-white pb-12">
+
+    <!-- แถบหัวข้อด้านบน (Header) -->
+    <header class="bg-white/80 backdrop-blur-md border-b border-slate-200 sticky top-0 z-30 shadow-sm">
+        <div class="max-w-5xl mx-auto px-4 sm:px-6 py-4 flex items-center justify-between">
+            <div class="flex items-center gap-3">
+                <div class="w-10 h-10 rounded-xl bg-gradient-to-tr from-blue-600 to-indigo-500 flex items-center justify-center text-white shadow-md shadow-blue-500/20">
+                    <i class="fa-solid fa-brain text-lg"></i>
+                </div>
+                <div>
+                    <h1 class="text-lg sm:text-xl font-bold text-slate-900 leading-tight">AI Image Recognition</h1>
+                    <p class="text-xs text-slate-500">ระบบจำแนกภาพด้วย Google Teachable Machine</p>
+                </div>
+            </div>
+            
+            <!-- สถานะของโมเดล AI -->
+            <div id="model-status-badge" class="flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium bg-amber-100 text-amber-800 border border-amber-200">
+                <span class="w-2 h-2 rounded-full bg-amber-500 animate-ping"></span>
+                <span id="model-status-text">กำลังโหลดโมเดล...</span>
+            </div>
+        </div>
+    </header>
+
+    <!-- พื้นที่เนื้อหาหลัก -->
+    <main class="max-w-5xl mx-auto px-4 sm:px-6 mt-6 sm:mt-8">
+
+        <!-- กล่องแจ้งเตือนข้อผิดพลาด (ซ่อนไว้เป็นค่าเริ่มต้น) -->
+        <div id="error-banner" class="hidden mb-6 bg-red-50 border-l-4 border-red-500 p-4 rounded-r-xl shadow-sm transition-all">
+            <div class="flex items-start gap-3">
+                <i class="fa-solid fa-circle-exclamation text-red-500 text-xl mt-0.5"></i>
+                <div class="flex-1">
+                    <h3 class="text-sm font-semibold text-red-800" id="error-title">เกิดข้อผิดพลาด</h3>
+                    <p class="text-xs sm:text-sm text-red-700 mt-1" id="error-message">รายละเอียดข้อผิดพลาด</p>
+                </div>
+                <button onclick="hideError()" class="text-red-400 hover:text-red-600 p-1">
+                    <i class="fa-solid fa-xmark"></i>
+                </button>
+            </div>
+        </div>
+
+        <!-- โครงสร้าง Grid 2 คอลัมน์ (ซ้าย: กล้อง/รูปภาพ, ขวา: ผลลัพธ์ AI) -->
+        <div class="grid grid-cols-1 lg:grid-cols-12 gap-6 sm:gap-8">
+
+            <!-- คอลัมน์ซ้าย: ส่วนแสดงภาพและควบคุม (7 ส่วนบนจอใหญ่) -->
+            <div class="lg:col-span-7 flex flex-col gap-4">
+                <div class="bg-white rounded-3xl shadow-lg shadow-slate-200/60 border border-slate-100 p-4 sm:p-6">
+                    
+                    <!-- แถบเลือกโหมด: กล้องสด vs อัปโหลดรูปภาพ -->
+                    <div class="grid grid-cols-2 gap-2 p-1.5 bg-slate-100 rounded-2xl mb-5">
+                        <button id="tab-camera" onclick="switchMode('camera')" class="flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl text-sm font-semibold bg-white text-blue-600 shadow-sm transition-all">
+                            <i class="fa-solid fa-video"></i>
+                            <span>กล้องแบบ Real-time</span>
+                        </button>
+                        <button id="tab-upload" onclick="switchMode('upload')" class="flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl text-sm font-medium text-slate-600 hover:text-slate-900 transition-all">
+                            <i class="fa-solid fa-image"></i>
+                            <span>อัปโหลดรูปภาพ</span>
+                        </button>
+                    </div>
+
+                    <!-- กรอบแสดงภาพ (Viewport) -->
+                    <div class="relative w-full aspect-square sm:aspect-[4/3] bg-slate-900 rounded-2xl overflow-hidden flex items-center justify-center border-2 border-slate-200/80 shadow-inner">
+                        
+                        <!-- 1. หน้าจอตอนยังไม่เปิดกล้อง / รออัปโหลด -->
+                        <div id="placeholder-screen" class="text-center p-6 flex flex-col items-center justify-center text-slate-400">
+                            <div class="w-16 h-16 rounded-full bg-slate-800 flex items-center justify-center mb-3 text-slate-300">
+                                <i id="placeholder-icon" class="fa-solid fa-camera text-2xl"></i>
+                            </div>
+                            <p id="placeholder-title" class="text-base font-medium text-slate-200">กล้องยังไม่ถูกเปิดใช้งาน</p>
+                            <p id="placeholder-subtitle" class="text-xs text-slate-400 mt-1 max-w-xs">กดปุ่ม "เปิดกล้อง" ด้านล่างเพื่อเริ่มตรวจจับวัตถุแบบเรียลไทม์</p>
+                        </div>
+
+                        <!-- 2. วิดีโอจากกล้อง (ซ่อนไว้จนกว่าจะกดเปิดกล้อง) -->
+                        <video id="webcam-video" class="hidden w-full h-full object-cover" autoplay playsinline muted></video>
+                        
+                        <!-- เส้นสแกนอนิเมชันตอนกล้องทำงาน -->
+                        <div id="scanner-overlay" class="hidden scanner-line"></div>
+
+                        <!-- 3. รูปภาพที่อัปโหลด (ซ่อนไว้จนกว่าจะเลือกรูป) -->
+                        <img id="uploaded-image" class="hidden w-full h-full object-contain bg-slate-900" alt="รูปภาพที่อัปโหลด">
+
+                        <!-- ป้ายบอกสถานะกล้องหน้า/หลัง มุมขวาบน -->
+                        <div id="camera-badge" class="hidden absolute top-3 right-3 bg-black/60 backdrop-blur-md text-white text-xs px-3 py-1.5 rounded-full flex items-center gap-1.5">
+                            <span class="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+                            <span id="camera-facing-text">กล้องหน้า</span>
+                        </div>
+                    </div>
+
+                    <!-- ปุ่มควบคุมสำหรับโหมดกล้อง -->
+                    <div id="camera-controls" class="mt-5 flex flex-wrap items-center justify-center gap-3">
+                        <button id="btn-start-cam" onclick="startCamera()" disabled class="flex-1 min-w-[140px] flex items-center justify-center gap-2 bg-blue-600 hover:bg-blue-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white font-medium py-3 px-5 rounded-xl shadow-md shadow-blue-500/20 transition-all active:scale-95">
+                            <i class="fa-solid fa-play"></i>
+                            <span>เปิดกล้อง</span>
+                        </button>
+
+                        <button id="btn-switch-cam" onclick="switchCamera()" class="hidden flex items-center justify-center gap-2 bg-slate-100 hover:bg-slate-200 text-slate-700 font-medium py-3 px-4 rounded-xl border border-slate-200 transition-all active:scale-95" title="สลับกล้องหน้า/หลัง">
+                            <i class="fa-solid fa-camera-rotate text-lg"></i>
+                            <span class="sm:inline">สลับกล้อง</span>
+                        </button>
+
+                        <button id="btn-stop-cam" onclick="stopCamera()" class="hidden flex-1 min-w-[140px] flex items-center justify-center gap-2 bg-rose-500 hover:bg-rose-600 text-white font-medium py-3 px-5 rounded-xl shadow-md shadow-rose-500/20 transition-all active:scale-95">
+                            <i class="fa-solid fa-stop"></i>
+                            <span>ปิดกล้อง</span>
+                        </button>
+                    </div>
+
+                    <!-- ปุ่มควบคุมสำหรับโหมดอัปโหลดรูปภาพ -->
+                    <div id="upload-controls" class="hidden mt-5">
+                        <input type="file" id="image-upload-input" accept="image/*" class="hidden" onchange="handleImageUpload(event)">
+                        <button id="btn-upload-trigger" onclick="document.getElementById('image-upload-input').click()" disabled class="w-full flex items-center justify-center gap-2 bg-indigo-600 hover:bg-indigo-700 disabled:bg-slate-300 disabled:cursor-not-allowed text-white font-medium py-3.5 px-6 rounded-xl shadow-md shadow-indigo-500/20 transition-all active:scale-95">
+                            <i class="fa-solid fa-cloud-arrow-up text-lg"></i>
+                            <span>เลือกรูปภาพจากเครื่อง / ถ่ายภาพ</span>
+                        </button>
+                    </div>
+
+                </div>
+            </div>
+
+            <!-- คอลัมน์ขวา: ผลการวิเคราะห์ของ AI (5 ส่วนบนจอใหญ่) -->
+            <div class="lg:col-span-5 flex flex-col gap-4">
+                <div class="bg-white rounded-3xl shadow-lg shadow-slate-200/60 border border-slate-100 p-5 sm:p-6 h-full flex flex-col justify-between">
+                    
+                    <div>
+                        <div class="flex items-center justify-between mb-4">
+                            <h2 class="text-base font-bold text-slate-800 flex items-center gap-2">
+                                <i class="fa-solid fa-wand-magic-sparkles text-blue-500"></i>
+                                <span>ผลการวิเคราะห์จาก AI</span>
+                            </h2>
+                            <span class="text-xs text-slate-400 bg-slate-100 px-2.5 py-1 rounded-lg">เกณฑ์ขั้นต่ำ 90%</span>
+                        </div>
+
+                        <!-- การ์ดแสดงผลลัพธ์หลัก (Top Result) -->
+                        <div id="main-result-card" class="bg-slate-50 border border-slate-200/80 rounded-2xl p-5 text-center mb-6 transition-all duration-300">
+                            <p class="text-xs font-medium text-slate-400 uppercase tracking-wider mb-1">สิ่งที่ตรวจพบ</p>
+                            <div id="top-prediction-label" class="text-2xl sm:text-3xl font-bold text-slate-400 my-1 break-words">
+                                รอข้อมูลภาพ...
+                            </div>
+                            <div id="top-prediction-confidence" class="inline-flex items-center gap-1.5 text-sm font-medium text-slate-500 mt-1">
+                                <span>ความมั่นใจ: -</span>
+                            </div>
+                        </div>
+
+                        <!-- รายการเปอร์เซ็นต์และ Progress Bar ของทุกคลาส -->
+                        <div>
+                            <h3 class="text-xs font-semibold text-slate-500 uppercase tracking-wider mb-3">รายละเอียดความมั่นใจแต่ละประเภท</h3>
+                            <div id="predictions-list" class="space-y-3.5">
+                                <!-- สร้างรายการ Progress Bar อัตโนมัติด้วย JavaScript -->
+                                <div class="text-center py-8 text-sm text-slate-400">
+                                    <i class="fa-solid fa-spinner fa-spin mr-2"></i>กำลังเตรียมข้อมูลหมวดหมู่...
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- คำแนะนำด้านล่างการ์ด -->
+                    <div class="mt-6 pt-4 border-t border-slate-100 text-xs text-slate-400 flex items-start gap-2">
+                        <i class="fa-solid fa-circle-info text-blue-400 mt-0.5"></i>
+                        <p>หากความมั่นใจต่ำกว่า 90% ระบบจะแสดงผลว่า <strong>"ไม่สามารถระบุได้"</strong> เพื่อความแม่นยำสูงสุด กรุณาจัดแสงให้เพียงพอและให้วัตถุอยู่กลางภาพ</p>
+                    </div>
+
+                </div>
+            </div>
+
+        </div>
+    </main>
+
+    <!-- ส่วนของ JavaScript ควบคุมการทำงานทั้งหมด -->
+    <script>
+        // URL โมเดล Google Teachable Machine ของคุณ
+        const MODEL_URL = "https://teachablemachine.withgoogle.com/models/j1EFrQirI/";
+        
+        // เกณฑ์ความมั่นใจขั้นต่ำ (90% = 0.90)
+        const CONFIDENCE_THRESHOLD = 0.90;
+
+        // ตัวแปรระบบ
+        let model = null;
+        let maxPredictions = 0;
+        let currentMode = 'camera'; // 'camera' หรือ 'upload'
+        
+        // ตัวแปรสำหรับกล้อง
+        let videoStream = null;
+        let isCameraRunning = false;
+        let facingMode = 'environment'; // ค่าเริ่มต้น: 'environment' (กล้องหลังสำหรับมือถือ) หรือ 'user' (กล้องหน้า)
+        let animationFrameId = null;
+
+        // อ้างอิง DOM Elements
+        const videoEl = document.getElementById('webcam-video');
+        const uploadedImgEl = document.getElementById('uploaded-image');
+        const placeholderScreen = document.getElementById('placeholder-screen');
+        const scannerOverlay = document.getElementById('scanner-overlay');
+        const cameraBadge = document.getElementById('camera-badge');
+        const cameraFacingText = document.getElementById('camera-facing-text');
+
+        // 1. เริ่มโหลดโมเดลทันทีเมื่อเปิดหน้าเว็บ
+        window.addEventListener('DOMContentLoaded', async () => {
+            await initModel();
+        });
+
+        async function initModel() {
+            const statusBadge = document.getElementById('model-status-badge');
+            const statusText = document.getElementById('model-status-text');
+
+            try {
+                const modelURL = MODEL_URL + "model.json";
+                const metadataURL = MODEL_URL + "metadata.json";
+
+                // โหลดโมเดลและข้อมูล Metadata
+                model = await tmImage.load(modelURL, metadataURL);
+                maxPredictions = model.getTotalClasses();
+
+                // อัปเดตป้ายสถานะเป็นพร้อมใช้งาน
+                statusBadge.className = "flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium bg-emerald-100 text-emerald-800 border border-emerald-200";
+                statusBadge.innerHTML = `<span class="w-2 h-2 rounded-full bg-emerald-500"></span><span>โมเดลพร้อมใช้งาน (${maxPredictions} ประเภท)</span>`;
+
+                // เปิดให้กดปุ่มต่างๆ ได้
+                document.getElementById('btn-start-cam').disabled = false;
+                document.getElementById('btn-upload-trigger').disabled = false;
+
+                // สร้างแถบ Progress Bar เปล่าๆ รอไว้ตามจำนวนคลาสในโมเดล
+                setupPredictionBars();
+
+            } catch (error) {
+                console.error("Model Load Error:", error);
+                statusBadge.className = "flex items-center gap-2 px-3 py-1.5 rounded-full text-xs font-medium bg-red-100 text-red-800 border border-red-200";
+                statusBadge.innerHTML = `<i class="fa-solid fa-triangle-exclamation"></i><span>โหลดโมเดลไม่สำเร็จ</span>`;
+                
+                showError(
+                    "ไม่สามารถโหลดโมเดล AI ได้",
+                    "กรุณาตรวจสอบการเชื่อมต่ออินเทอร์เน็ต หรือตรวจสอบว่า URL โมเดล Teachable Machine ยังเปิดใช้งานอยู่ (รหัสข้อผิดพลาด: " + error.message + ")"
+                );
+            }
+        }
+
+        // สร้างโครงสร้าง Progress Bar ตามรายชื่อคลาสทั้งหมดในโมเดล
+        function setupPredictionBars() {
+            const listContainer = document.getElementById('predictions-list');
+            listContainer.innerHTML = '';
+
+            // ดึงชื่อคลาสทั้งหมดจากโมเดล
+            const classLabels = model.getClassLabels();
+
+            classLabels.forEach((label, index) => {
+                const itemHTML = `
+                    <div class="bg-slate-50 p-3 rounded-xl border border-slate-100">
+                        <div class="flex justify-between items-center mb-1.5">
+                            <span class="text-sm font-medium text-slate-700 truncate pr-2" id="label-${index}">${label}</span>
+                            <span class="text-sm font-bold text-slate-600 tabular-nums" id="percent-${index}">0.0%</span>
+                        </div>
+                        <div class="w-full bg-slate-200 rounded-full h-2.5 overflow-hidden">
+                            <div id="bar-${index}" class="progress-bar-fill bg-slate-400 h-2.5 rounded-full" style="width: 0%"></div>
+                        </div>
+                    </div>
+                `;
+                listContainer.insertAdjacentHTML('beforeend', itemHTML);
+            });
+        }
+
+        // 2. สลับโหมดระหว่าง กล้องสด (camera) และ อัปโหลดรูปภาพ (upload)
+        function switchMode(mode) {
+            if (currentMode === mode) return;
+            currentMode = mode;
+            hideError();
+
+            const tabCamera = document.getElementById('tab-camera');
+            const tabUpload = document.getElementById('tab-upload');
+            const cameraControls = document.getElementById('camera-controls');
+            const uploadControls = document.getElementById('upload-controls');
+
+            if (mode === 'camera') {
+                // ปรับสไตล์แท็บ
+                tabCamera.className = "flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl text-sm font-semibold bg-white text-blue-600 shadow-sm transition-all";
+                tabUpload.className = "flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl text-sm font-medium text-slate-600 hover:text-slate-900 transition-all";
+                
+                cameraControls.classList.remove('hidden');
+                uploadControls.classList.add('hidden');
+                
+                // ซ่อนรูปที่อัปโหลด และแสดงหน้าจอรอเปิดกล้อง
+                uploadedImgEl.classList.add('hidden');
+                if (!isCameraRunning) {
+                    showPlaceholder('fa-camera', 'กล้องยังไม่ถูกเปิดใช้งาน', 'กดปุ่ม "เปิดกล้อง" ด้านล่างเพื่อเริ่มตรวจจับวัตถุแบบเรียลไทม์');
+                }
+                resetPredictionUI();
+
+            } else {
+                // ปิดกล้องถ้ากำลังเปิดอยู่
+                if (isCameraRunning) {
+                    stopCamera();
+                }
+
+                // ปรับสไตล์แท็บ
+                tabUpload.className = "flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl text-sm font-semibold bg-white text-indigo-600 shadow-sm transition-all";
+                tabCamera.className = "flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl text-sm font-medium text-slate-600 hover:text-slate-900 transition-all";
+                
+                cameraControls.classList.add('hidden');
+                uploadControls.classList.remove('hidden');
+
+                // หากเคยอัปโหลดรูปไว้แล้วให้แสดงรูปเดิม ถ้ายังให้แสดงหน้าจอเชิญชวนอัปโหลด
+                if (uploadedImgEl.src && uploadedImgEl.src !== window.location.href && !uploadedImgEl.src.endsWith('#')) {
+                    placeholderScreen.classList.add('hidden');
+                    uploadedImgEl.classList.remove('hidden');
+                    predictImage(uploadedImgEl);
+                } else {
+                    showPlaceholder('fa-image', 'ยังไม่ได้เลือกรูปภาพ', 'กดปุ่ม "เลือกรูปภาพจากเครื่อง" ด้านล่างเพื่อวิเคราะห์รูปภาพ');
+                    resetPredictionUI();
+                }
+            }
+        }
+
+        // 3. เปิดใช้งานกล้อง (รองรับทั้งคอมพิวเตอร์และมือถือ)
+        async function startCamera() {
+            if (!model) return;
+            hideError();
+
+            // ตรวจสอบว่าเบราว์เซอร์รองรับการเปิดกล้องหรือไม่
+            if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+                showError(
+                    "เบราว์เซอร์ไม่รองรับการเปิดกล้อง",
+                    "กรุณาเปิดเว็บไซต์ผ่านเบราว์เซอร์สมัยใหม่ (เช่น Chrome, Safari) และต้องเปิดผ่าน HTTPS หรือ localhost เท่านั้น"
+                );
+                return;
+            }
+
+            try {
+                // ปิดสตรีมเก่าก่อน (กรณีสลับกล้อง)
+                if (videoStream) {
+                    videoStream.getTracks().forEach(track => track.stop());
+                }
+
+                // ตั้งค่าขอเข้าถึงกล้อง (ใช้ facingMode เพื่อเลือกกล้องหน้า/หลังบนมือถือ)
+                const constraints = {
+                    audio: false,
+                    video: {
+                        facingMode: facingMode,
+                        width: { ideal: 640 },
+                        height: { ideal: 640 }
+                    }
+                };
+
+                videoStream = await navigator.mediaDevices.getUserMedia(constraints);
+                videoEl.srcObject = videoStream;
+
+                // รอให้วิดีโอพร้อมเล่น
+                await new Promise((resolve) => {
+                    videoEl.onloadedmetadata = () => {
+                        videoEl.play();
+                        resolve();
+                    };
+                });
+
+                isCameraRunning = true;
+
+                // จัดการการกลับด้านภาพ (กลับด้านเฉพาะกล้องหน้า 'user' เพื่อให้เหมือนส่องกระจก)
+                if (facingMode === 'user') {
+                    videoEl.classList.add('mirror-video');
+                    cameraFacingText.textContent = 'กล้องหน้า';
+                } else {
+                    videoEl.classList.remove('mirror-video');
+                    cameraFacingText.textContent = 'กล้องหลัง';
+                }
+
+                // อัปเดตการแสดงผลหน้าจอ
+                placeholderScreen.classList.add('hidden');
+                uploadedImgEl.classList.add('hidden');
+                videoEl.classList.remove('hidden');
+                scannerOverlay.classList.remove('hidden');
+                cameraBadge.classList.remove('hidden');
+
+                // สลับปุ่มควบคุม
+                document.getElementById('btn-start-cam').classList.add('hidden');
+                document.getElementById('btn-stop-cam').classList.remove('hidden');
+                document.getElementById('btn-switch-cam').classList.remove('hidden');
+
+                // เริ่มลูปการทำนายผลแบบ Real-time
+                predictLoop();
+
+            } catch (err) {
+                console.error("Camera Error:", err);
+                isCameraRunning = false;
+                
+                let errorMsg = "ไม่สามารถเข้าถึงกล้องได้ กรุณาตรวจสอบว่าคุณได้กด 'อนุญาต (Allow)' ให้เว็บไซต์ใช้งานกล้องแล้ว";
+                if (err.name === 'NotAllowedError' || err.name === 'PermissionDeniedError') {
+                    errorMsg = "คุณปฏิเสธการเข้าถึงกล้อง กรุณากดอนุญาตสิทธิ์การใช้กล้องที่แถบ URL ของเบราว์เซอร์แล้วลองใหม่อีกครั้ง";
+                } else if (err.name === 'NotFoundError' || err.name === 'DevicesNotFoundError') {
+                    errorMsg = "ไม่พบอุปกรณ์กล้องบนเครื่องของคุณ สามารถใช้งานผ่านโหมด 'อัปโหลดรูปภาพ' แทนได้";
+                } else if (window.location.protocol === 'file:') {
+                    errorMsg = "เบราว์เซอร์บล็อกการเปิดกล้องเนื่องจากเปิดไฟล์แบบ file:// กรุณาเปิดผ่านระบบเว็บเซิร์ฟเวอร์ (HTTPS หรือ Localhost) หรือใช้โหมดอัปโหลดรูปภาพแทน";
+                }
+
+                showError("เปิดกล้องไม่สำเร็จ", errorMsg);
+            }
+        }
+
+        // สลับกล้องหน้า / กล้องหลัง (สำหรับมือถือและแท็บเล็ต)
+        async function switchCamera() {
+            facingMode = (facingMode === 'environment') ? 'user' : 'environment';
+            if (isCameraRunning) {
+                await startCamera();
+            }
+        }
+
+        // ปิดกล้อง
+        function stopCamera() {
+            isCameraRunning = false;
+
+            if (animationFrameId) {
+                cancelAnimationFrame(animationFrameId);
+                animationFrameId = null;
+            }
+
+            if (videoStream) {
+                videoStream.getTracks().forEach(track => track.stop());
+                videoStream = null;
+            }
+
+            videoEl.srcObject = null;
+            videoEl.classList.add('hidden');
+            scannerOverlay.classList.add('hidden');
+            cameraBadge.classList.add('hidden');
+
+            // คืนค่าปุ่มควบคุม
+            document.getElementById('btn-start-cam').classList.remove('hidden');
+            document.getElementById('btn-stop-cam').classList.add('hidden');
+            document.getElementById('btn-switch-cam').classList.add('hidden');
+
+            if (currentMode === 'camera') {
+                showPlaceholder('fa-camera', 'ปิดกล้องเรียบร้อยแล้ว', 'กดปุ่ม "เปิดกล้อง" ด้านล่างหากต้องการเริ่มใช้งานอีกครั้ง');
+                resetPredictionUI();
+            }
+        }
+
+        // ลูปประมวลผลภาพจากกล้องแบบต่อเนื่อง
+        async function predictLoop() {
+            if (!isCameraRunning) return;
+
+            if (videoEl.readyState === 4) {
+                await predictImage(videoEl);
+            }
+
+            // เรียกทำซ้ำในเฟรมถัดไป
+            animationFrameId = requestAnimationFrame(predictLoop);
+        }
+
+        // 4. จัดการเมื่อผู้ใช้อัปโหลดรูปภาพ
+        function handleImageUpload(event) {
+            const file = event.target.files[0];
+            if (!file) return;
+
+            hideError();
+
+            // ตรวจสอบว่าเป็นไฟล์รูปภาพหรือไม่
+            if (!file.type.startsWith('image/')) {
+                showError("ไฟล์ไม่ถูกต้อง", "กรุณาเลือกไฟล์รูปภาพเท่านั้น (เช่น JPG, PNG, WEBP)");
+                return;
+            }
+
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                uploadedImgEl.src = e.target.result;
+                uploadedImgEl.onload = async function() {
+                    placeholderScreen.classList.add('hidden');
+                    videoEl.classList.add('hidden');
+                    uploadedImgEl.classList.remove('hidden');
+                    
+                    // ส่งรูปภาพให้ AI วิเคราะห์ทันที
+                    await predictImage(uploadedImgEl);
+                };
+            };
+            reader.readAsDataURL(file);
+        }
+
+        // 5. ฟังก์ชันหลักในการให้ AI วิเคราะห์ภาพ (ใช้ได้ทั้งกับ <video> และ <img>)
+        async function predictImage(imageElement) {
+            if (!model) return;
+
+            try {
+                // ให้โมเดลทำนายผล
+                const predictions = await model.predict(imageElement);
+
+                let highestProb = 0;
+                let bestClass = "";
+
+                // วนลูปอัปเดต Progress Bar ของแต่ละคลาส
+                predictions.forEach((pred, index) => {
+                    const probability = pred.probability;
+                    const percentage = (probability * 100).toFixed(1);
+
+                    // หาค่าที่มั่นใจสูงสุด
+                    if (probability > highestProb) {
+                        highestProb = probability;
+                        bestClass = pred.className;
+                    }
+
+                    // อัปเดตตัวเลขและแถบสี
+                    const percentEl = document.getElementById(`percent-${index}`);
+                    const barEl = document.getElementById(`bar-${index}`);
+
+                    if (percentEl && barEl) {
+                        percentEl.textContent = `${percentage}%`;
+                        barEl.style.width = `${percentage}%`;
+
+                        // เปลี่ยนสีแถบตามระดับความมั่นใจ
+                        if (probability >= CONFIDENCE_THRESHOLD) {
+                            barEl.className = "progress-bar-fill bg-emerald-500 h-2.5 rounded-full";
+                            percentEl.className = "text-sm font-bold text-emerald-600 tabular-nums";
+                        } else if (probability >= 0.5) {
+                            barEl.className = "progress-bar-fill bg-blue-500 h-2.5 rounded-full";
+                            percentEl.className = "text-sm font-bold text-blue-600 tabular-nums";
+                        } else {
+                            barEl.className = "progress-bar-fill bg-slate-400 h-2.5 rounded-full";
+                            percentEl.className = "text-sm font-semibold text-slate-500 tabular-nums";
+                        }
+                    }
+                });
+
+                // อัปเดตการ์ดผลลัพธ์หลักตามเงื่อนไขความมั่นใจ >= 90%
+                updateMainResultCard(bestClass, highestProb);
+
+            } catch (error) {
+                console.error("Prediction Error:", error);
+            }
+        }
+
+        // อัปเดตการแสดงผลลัพธ์หลัก (ตรวจสอบเงื่อนไขต่ำกว่า 90%)
+        function updateMainResultCard(bestClass, highestProb) {
+            const cardEl = document.getElementById('main-result-card');
+            const labelEl = document.getElementById('top-prediction-label');
+            const confEl = document.getElementById('top-prediction-confidence');
+            const percentage = (highestProb * 100).toFixed(1);
+
+            if (highestProb >= CONFIDENCE_THRESHOLD) {
+                // ความมั่นใจ >= 90% : แสดงชื่อสิ่งของที่จำแนกได้ชัดเจน
+                cardEl.className = "bg-emerald-50/80 border-2 border-emerald-400 rounded-2xl p-5 text-center mb-6 transition-all duration-300 shadow-sm";
+                labelEl.className = "text-2xl sm:text-3xl font-bold text-emerald-700 my-1 break-words";
+                labelEl.textContent = bestClass;
+                
+                confEl.className = "inline-flex items-center gap-1.5 text-sm font-semibold text-emerald-600 bg-emerald-100/80 px-3 py-1 rounded-full mt-1";
+                confEl.innerHTML = `<i class="fa-solid fa-circle-check"></i><span>ความมั่นใจ ${percentage}%</span>`;
+            } else {
+                // ความมั่นใจต่ำกว่า 90% : แสดงข้อความ "ไม่สามารถระบุได้"
+                cardEl.className = "bg-amber-50/70 border border-amber-300 rounded-2xl p-5 text-center mb-6 transition-all duration-300";
+                labelEl.className = "text-2xl sm:text-3xl font-bold text-amber-700 my-1";
+                labelEl.textContent = "ไม่สามารถระบุได้";
+                
+                confEl.className = "inline-flex items-center gap-1.5 text-xs sm:text-sm font-medium text-amber-700 bg-amber-100/80 px-3 py-1 rounded-full mt-1";
+                confEl.innerHTML = `<i class="fa-solid fa-circle-question"></i><span>ความมั่นใจสูงสุดเพียง ${percentage}% (ต้องมากกว่า 90%)</span>`;
+            }
+        }
+
+        // รีเซ็ตหน้าจอผลลัพธ์กลับสู่ค่าเริ่มต้น
+        function resetPredictionUI() {
+            const cardEl = document.getElementById('main-result-card');
+            const labelEl = document.getElementById('top-prediction-label');
+            const confEl = document.getElementById('top-prediction-confidence');
+
+            cardEl.className = "bg-slate-50 border border-slate-200/80 rounded-2xl p-5 text-center mb-6 transition-all duration-300";
+            labelEl.className = "text-2xl sm:text-3xl font-bold text-slate-400 my-1";
+            labelEl.textContent = "รอข้อมูลภาพ...";
+            confEl.className = "inline-flex items-center gap-1.5 text-sm font-medium text-slate-500 mt-1";
+            confEl.innerHTML = `<span>ความมั่นใจ: -</span>`;
+
+            for (let i = 0; i < maxPredictions; i++) {
+                const percentEl = document.getElementById(`percent-${i}`);
+                const barEl = document.getElementById(`bar-${i}`);
+                if (percentEl && barEl) {
+                    percentEl.textContent = "0.0%";
+                    percentEl.className = "text-sm font-bold text-slate-600 tabular-nums";
+                    barEl.style.width = "0%";
+                    barEl.className = "progress-bar-fill bg-slate-400 h-2.5 rounded-full";
+                }
+            }
+        }
+
+        // แสดงหน้าจอ Placeholder
+        function showPlaceholder(iconClass, title, subtitle) {
+            document.getElementById('placeholder-icon').className = `fa-solid ${iconClass} text-2xl`;
+            document.getElementById('placeholder-title').textContent = title;
+            document.getElementById('placeholder-subtitle').textContent = subtitle;
+            placeholderScreen.classList.remove('hidden');
+        }
+
+        // แสดงกล่องแจ้งเตือนข้อผิดพลาด
+        function showError(title, message) {
+            document.getElementById('error-title').textContent = title;
+            document.getElementById('error-message').textContent = message;
+            document.getElementById('error-banner').classList.remove('hidden');
+        }
+
+        // ซ่อนกล่องแจ้งเตือนข้อผิดพลาด
+        function hideError() {
+            document.getElementById('error-banner').classList.add('hidden');
+        }
+    </script>
+</body>
+</html>
